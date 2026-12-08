@@ -14,21 +14,53 @@ CORES_LINHAS = {
     "Linha 1 - Azul": "#0455A1",
     "Linha 2 - Verde": "#007E5E",
     "Linha 3 - Vermelha": "#EE372F",
-    "Linha 4 - Amarela": "#FED000",
+    "Linha 4 - Amarela": "#D4A000",  # Amarelo ajustado para leitura nítida
     "Linha 5 - Lilás": "#9B3894",
     "Linha 6 - Laranja": "#F58220",
     "Linha 7 - Rubi": "#CA016B",
     "Linha 7 - Rubi (Extensão Jundiaí)": "#CA016B",
-    "Linha 8 - Diamante": "#97A098",
-    "Linha 8 - Diamante (Extensão Amador Bueno)": "#97A098",
+    "Linha 8 - Diamante": "#7F8C8D",  # Cinza Diamante com bom contraste
+    "Linha 8 - Diamante (Extensão Amador Bueno)": "#7F8C8D",
     "Linha 9 - Esmeralda": "#01A9A7",
     "Linha 10 - Turquesa": "#049FC3",
     "Linha 11 - Coral": "#F68368",
     "Linha 12 - Safira": "#133C8D",
     "Linha 13 - Jade": "#00B352",
-    "Linha 15 - Prata": "#858D90",
-    "Linha 17 - Ouro": "#C8A415",
+    "Linha 15 - Prata": "#707B7C",
+    "Linha 17 - Ouro": "#B7950B",
 }
+
+
+def nome_curto_linha(nome_completo: str) -> str:
+    """Converte 'Linha 8 - Diamante' em '8' e 'Linha 8 - Diamante (Extensão...)' em '8 (Ext.)'."""
+    parte_num = nome_completo.split(" - ")[0].replace("Linha ", "").strip()
+    if "Extensão" in nome_completo:
+        return f"{parte_num} (Ext.)"
+    return parte_num
+
+
+def formatar_trajeto_colorido(rota: dict, estacao_destino: str) -> str:
+    """Gera HTML colorido no formato: '8 - Barra Funda → 3 - Sé → 1 - Portuguesa-Tietê'."""
+    linhas = rota["linhas"]
+    trocas = rota["estacoes_troca"]
+
+    # Cada etapa de linha termina na estação de baldeação correspondente ou no destino final
+    pontos_parada = []
+    for texto_troca in trocas:
+        # Extrai apenas o nome da estação antes do parêntese '(Linha X -> Linha Y)'
+        nome_estacao = texto_troca.split(" (")[0].strip()
+        pontos_parada.append(nome_estacao)
+    pontos_parada.append(estacao_destino)
+
+    segmentos_html = []
+    for linha_nome, estacao_fim in zip(linhas, pontos_parada):
+        cor = CORES_LINHAS.get(linha_nome, "#333333")
+        num_curto = nome_curto_linha(linha_nome)
+        segmentos_html.append(
+            f"<span style='color: {cor}; font-weight: 700;'>{num_curto} - {estacao_fim}</span>"
+        )
+
+    return " <span style='color: #888888;'>→</span> ".join(segmentos_html)
 
 
 @st.cache_data
@@ -346,7 +378,11 @@ for idx, rota in enumerate(rotas):
             delta=delta_txt,
             delta_color="normal" if idx == 0 else "inverse",
         )
-        st.caption(" → ".join(rota["linhas"]))
+        trajeto_html = formatar_trajeto_colorido(rota, estacao_destino)
+        st.markdown(
+            f"<div style='font-size: 0.9rem; line-height: 1.5; margin-top: -8px;'>{trajeto_html}</div>",
+            unsafe_allow_html=True,
+        )
 
 # Detalhamento passo a passo de cada opção
 for idx, rota in enumerate(rotas):
