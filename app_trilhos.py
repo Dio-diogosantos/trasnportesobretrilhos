@@ -14,30 +14,32 @@ CORES_LINHAS = {
     "Linha 1 - Azul": "#0455A1",
     "Linha 2 - Verde": "#007E5E",
     "Linha 3 - Vermelha": "#EE372F",
-    "Linha 4 - Amarela": "#D4A000",  # Amarelo ajustado para leitura nítida
+    "Linha 4 - Amarela": "#D4A000",
     "Linha 5 - Lilás": "#9B3894",
     "Linha 6 - Laranja": "#F58220",
     "Linha 7 - Rubi": "#CA016B",
     "Linha 7 - Rubi (Extensão Jundiaí)": "#CA016B",
-    "Linha 8 - Diamante": "#7F8C8D",  # Cinza Diamante com bom contraste
+    "Linha 8 - Diamante": "#7F8C8D",
     "Linha 8 - Diamante (Extensão Amador Bueno)": "#7F8C8D",
     "Linha 9 - Esmeralda": "#01A9A7",
     "Linha 10 - Turquesa": "#049FC3",
     "Linha 11 - Coral": "#F68368",
     "Linha 12 - Safira": "#133C8D",
     "Linha 13 - Jade": "#00B352",
+    "Linha 13 - Jade (Expresso Aeroporto)": "#00B352",
     "Linha 15 - Prata": "#707B7C",
     "Linha 17 - Ouro": "#B7950B",
 }
 
 
 def nome_curto_linha(nome_completo: str) -> str:
-    """Converte 'Linha 8 - Diamante' em '8' e 'Linha 8 - Diamante (Extensão...)' em '8 (Ext.)'."""
+    """Converte 'Linha 8 - Diamante' em '8', extensões em '8 (Ext.)' e Expresso em '13 (Expresso)'."""
     parte_num = nome_completo.split(" - ")[0].replace("Linha ", "").strip()
     if "Extensão" in nome_completo:
         return f"{parte_num} (Ext.)"
+    if "Expresso" in nome_completo:
+        return f"{parte_num} (Expresso)"
     return parte_num
-
 
 def formatar_trajeto_colorido(rota: dict, estacao_destino: str) -> str:
     """Gera HTML colorido no formato: '8 - Barra Funda → 3 - Sé → 1 - Portuguesa-Tietê'."""
