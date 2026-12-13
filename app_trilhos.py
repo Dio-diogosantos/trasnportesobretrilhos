@@ -85,7 +85,14 @@ def carregar_rede(caminho_excel: str):
     return df_trechos, df_integ, df_espera
 
 
-def construir_grafo(df_trechos, df_integ, df_espera, col_faixa: str, linhas_ativas: list):
+def construir_grafo(
+    df_trechos,
+    df_integ,
+    df_espera,
+    col_faixa: str,
+    linhas_ativas: list,
+    espera_expresso_planejada: float | None = None,
+):
     df_t = df_trechos[df_trechos["Linha"].isin(linhas_ativas)].copy()
     df_i = df_integ[
         df_integ["Linha_Origem"].isin(linhas_ativas)
@@ -94,6 +101,13 @@ def construir_grafo(df_trechos, df_integ, df_espera, col_faixa: str, linhas_ativ
 
     # Tempo médio de espera = metade do intervalo (headway / 2)
     espera_linha = dict(zip(df_espera["Linha"], df_espera[col_faixa] / 2.0))
+
+    # Se o modo planejado estiver ativo, ajusta a espera do Expresso Aeroporto
+    if (
+        espera_expresso_planejada is not None
+        and "Linha 13 - Jade (Expresso Aeroporto)" in espera_linha
+    ):
+        espera_linha["Linha 13 - Jade (Expresso Aeroporto)"] = espera_expresso_planejada
 
     grafo = {}
     estacoes_set = set()
@@ -304,6 +318,29 @@ with st.sidebar:
     )
     col_faixa = faixas_opcoes[faixa_escolhida]
 
+    st.divider()
+    modo_expresso = st.radio(
+        "Expresso Aeroporto (Linha 13):",
+        options=[
+            "Viagem planejada (horário marcado)",
+            "Chegada aleatória (média de 30 min)",
+        ],
+        index=0,
+        help="No modo planejado, considera que você sincroniza sua chegada na plataforma próximo ao horário de partida do expresso.",
+    )
+
+    if modo_expresso == "Viagem planejada (horário marcado)":
+        espera_expresso_val = st.number_input(
+            "Margem de espera na plataforma (min):",
+            min_value=1.0,
+            max_value=30.0,
+            value=6.0,
+            step=1.0,
+        )
+    else:
+        espera_expresso_val = None
+
+    st.divider()
     qtd_alternativas = st.slider(
         "Número de opções de trajeto:",
         min_value=1,
@@ -325,7 +362,12 @@ with st.sidebar:
         linhas_ativas = todas_linhas
 
 grafo, lista_estacoes, espera_linha = construir_grafo(
-    df_trechos, df_integ, df_espera, col_faixa, linhas_ativas
+    df_trechos,
+    df_integ,
+    df_espera,
+    col_faixa,
+    linhas_ativas,
+    espera_expresso_planejada=espera_expresso_val,
 )
 
 # Seleção de Origem e Destino
