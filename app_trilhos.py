@@ -67,9 +67,10 @@ def formatar_trajeto_colorido(rota: dict, estacao_destino: str) -> str:
 
 @st.cache_data
 def carregar_rede(caminho_excel: str):
-    df_trechos = pd.read_excel(caminho_excel, sheet_name="Tempo entre estações")
-    df_integ = pd.read_excel(caminho_excel, sheet_name="Tempo de integração")
-    df_espera = pd.read_excel(caminho_excel, sheet_name="Tempo média de espera")
+    xls = pd.ExcelFile(caminho_excel)
+    df_trechos = pd.read_excel(xls, sheet_name="Tempo entre estações")
+    df_integ = pd.read_excel(xls, sheet_name="Tempo de integração")
+    df_espera = pd.read_excel(xls, sheet_name="Tempo média de espera")
 
     for df in (df_trechos, df_integ, df_espera):
         for col in df.select_dtypes(include="object").columns:
@@ -81,7 +82,14 @@ def carregar_rede(caminho_excel: str):
     df_integ["Estacao_Origem"] = df_integ["Estacao_Origem"].replace(mapa_nomes)
     df_integ["Estacao_Destino"] = df_integ["Estacao_Destino"].replace(mapa_nomes)
 
-    return df_trechos, df_integ, df_espera
+    coords_dict = {}
+    if "Coordenadas" in xls.sheet_names:
+        df_coords = pd.read_excel(xls, sheet_name="Coordenadas")
+        df_coords["Estacao"] = df_coords["Estacao"].astype(str).str.strip().replace(mapa_nomes)
+        for _, r in df_coords.dropna(subset=["Latitude", "Longitude"]).iterrows():
+            coords_dict[r["Estacao"]] = (float(r["Latitude"]), float(r["Longitude"]))
+
+    return df_trechos, df_integ, df_espera, coords_dict
 
 
 def construir_grafo(
