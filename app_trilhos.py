@@ -1,6 +1,7 @@
 import heapq
 import pandas as pd
 import streamlit as st
+import plotly.graph_objects as go
 
 st.set_page_config(
     page_title="Roteirizador Trilhos SP",
@@ -147,6 +148,149 @@ def construir_grafo(
             )
 
     return grafo, sorted(estacoes_set), espera_linha
+
+def desenhar_diagrama_rota(rota: dict, estacao_origem: str, estacao_destino: str):
+    """Desenha um mapa esquemático linear colorido da rota selecionada."""
+    passos = rota["passos"]
+
+    # Reconstrói a lista ordenada de nós: (estacao, linha, tipo_evento, tempo_acumulado, detalhe)
+    nos_plot = []
+    tempo_acum = 0.0
+
+    for p in passos:
+        tempo_acum += p["tempo_min"]
+        if p["etapa"] == "Embarque inicial":
+            nos_plot.append(
+                {
+                    "estacao": p["estacao"],
+                    "linha": p["linha"],
+                    "evento": "Origem",
+                    "tempo_acum": tempo_acum,
+                    "detalhe": p["detalhe"],
+                }
+            )
+        elif p["etapa"] == "Viagem":
+            _, dest_trecho = p["estacao"].split(" → ")
+            nos_plot.append(
+                {
+                    "estacao": dest_trecho,
+                    "linha": p["linha"],
+                    "evento": "Parada",
+                    "tempo_acum": tempo_acum,
+                    "detalhe": p["detalhe"],
+                }
+            )
+        elif p["etapa"] == "Baldeação":
+            # Marca o ponto anterior como baldeação e inicia o novo segmento na nova linha
+            if nos_plot:
+                nos_plot[-1]["evento"] = "Baldeação"
+                nos_plot[-1]["detalhe"] = f"Baldeação → {p['linha']}: {p['detalhe']}"
+            est_bald = p["estacao"].split(" (")[0].strip()
+            nos_plot.append(
+                {
+                    "estacao": est_bald,
+                    "linha": p["linha"],
+                    "evento": "Baldeação_Entrada",
+                    "tempo_acum": tempo_acum,
+                    "detalhe": p["detalhe"],
+                }
+            )
+
+    if nos_plot:
+        nos_plot[-1]["evento"] = "Destino"
+
+    # Atribui posição X sequencial (estações de baldeação mantêm o mesmo X para conectar verticalmente)
+    xs = []
+    x_atual = 0
+    for idx, no in enumerate(nos_plot):
+        if idx > 0 and no["evento"] != "Baldeação_Entrada":
+            x_atual += 1
+        xs.append(x_atual)
+        no["x"] = x_atual
+
+    fig = go.Figure()
+
+    # 1. Desenha os segmentos de linha coloridos por linha utilizada
+    segmentos = []
+    seg_atual = [nos_plot[0]]
+    for no in nos_plot[1:]:
+        if no["evento"] == "Baldeação_Entrada":
+            segmentos.append(seg_atual)
+            seg_atual = [no]
+        else:
+            seg_atual.append(no)
+    segmentos.append(seg_atual)
+
+    linhas_na_legenda = set()
+    for seg in segmentos:
+        linha_nome = seg[0]["linha"]
+        cor = CORES_LINHAS.get(linha_nome, "#555555")
+        mostrar_legenda = linha_nome not in linhas_na_legenda
+        linhas_na_legenda.add(linha_nome)
+
+        fig.add_trace(
+            go.Scatter(
+                x=[n["x"] for n in seg],
+                y=[0] * len(seg),
+                mode="lines",
+                line=dict(color=cor, width=8),
+                name=linha_nome,
+                legendgroup=linha_nome,
+                showlegend=mostrar_legenda,
+                hoverinfo="skip",
+            )
+        )
+
+    # 2. Desenha os pontos das estações (destacando Origem, Baldeações e Destino)
+    for no in nos_plot:
+        if no["evento"] == "Baldeação_Entrada":
+            continue
+        cor = CORES_LINHAS.get(no["linha"], "#555555")
+        eh_destaque = no["evento"] in ("Origem", "Baldeação", "Destino")
+
+        fig.add_trace(
+            go.Scatter(
+                x=[no["x"]],
+                y=[0],
+                mode="markers+text" if eh_destaque else "markers",
+                marker=dict(
+                    size=16 if eh_destaque else 9,
+                    color="#FFFFFF" if eh_destaque else cor,
+                    line=dict(color=cor, width=4 if eh_destaque else 2),
+                ),
+                text=[f"<b>{no['estacao']}</b>"] if eh_destaque else [""],
+                textposition="top center",
+                textfont=dict(size=12),
+                showlegend=False,
+                hovertemplate=(
+                    f"<b>{no['estacao']}</b> ({no['evento']})<br>"
+                    f"Linha: {no['linha']}<br>"
+                    f"Tempo acumulado: {no['tempo_acum']:.1f} min<br>"
+                    f"{no['detalhe']}<extra></extra>"
+                ),
+            )
+        )
+
+    fig.update_layout(
+        height=230,
+        margin=dict(l=30, r=30, t=40, b=20),
+        xaxis=dict(
+            showgrid=False,
+            zeroline=False,
+            showticklabels=False,
+            range=[-0.8, x_atual + 0.8],
+        ),
+        yaxis=dict(
+            showgrid=False,
+            zeroline=False,
+            showticklabels=False,
+            range=[-0.6, 0.9],
+        ),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+    )
+    return fig
 
 
 def encontrar_melhores_rotas(
