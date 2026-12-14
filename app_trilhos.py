@@ -41,15 +41,14 @@ def nome_curto_linha(nome_completo: str) -> str:
         return f"{parte_num} (Expresso)"
     return parte_num
 
+
 def formatar_trajeto_colorido(rota: dict, estacao_destino: str) -> str:
     """Gera HTML colorido no formato: '8 - Barra Funda → 3 - Sé → 1 - Portuguesa-Tietê'."""
     linhas = rota["linhas"]
     trocas = rota["estacoes_troca"]
 
-    # Cada etapa de linha termina na estação de baldeação correspondente ou no destino final
     pontos_parada = []
     for texto_troca in trocas:
-        # Extrai apenas o nome da estação antes do parêntese '(Linha X -> Linha Y)'
         nome_estacao = texto_troca.split(" (")[0].strip()
         pontos_parada.append(nome_estacao)
     pontos_parada.append(estacao_destino)
@@ -75,7 +74,6 @@ def carregar_rede(caminho_excel: str):
         for col in df.select_dtypes(include="object").columns:
             df[col] = df[col].astype(str).str.strip()
 
-    # Normaliza Água Branca (L6) para conectar com a integração da Linha 7
     mapa_nomes = {"Água Branca (L6)": "Água Branca"}
     df_trechos["Estacao_Origem"] = df_trechos["Estacao_Origem"].replace(mapa_nomes)
     df_trechos["Estacao_Destino"] = df_trechos["Estacao_Destino"].replace(mapa_nomes)
@@ -99,10 +97,8 @@ def construir_grafo(
         & df_integ["Linha_Destino"].isin(linhas_ativas)
     ].copy()
 
-    # Tempo médio de espera = metade do intervalo (headway / 2)
     espera_linha = dict(zip(df_espera["Linha"], df_espera[col_faixa] / 2.0))
 
-    # Se o modo planejado estiver ativo, ajusta a espera do Expresso Aeroporto
     if (
         espera_expresso_planejada is not None
         and "Linha 13 - Jade (Expresso Aeroporto)" in espera_linha
@@ -129,7 +125,6 @@ def construir_grafo(
         caminhada = float(row["Tempo_Caminhada_Min"])
         obs = str(row["Tipo_Integracao"])
 
-        # Só cria aresta de baldeação se ambas as estações existirem no grafo ativo
         if u in grafo and v in grafo:
             espera_v = espera_linha.get(row["Linha_Destino"], 0.0)
             espera_u = espera_linha.get(row["Linha_Origem"], 0.0)
@@ -159,8 +154,8 @@ def encontrar_melhores_rotas(
     espera_linha: dict,
     origem: str,
     destino: str,
-    max_rotas: int = 5,
-    penalidade_baldeacao: float = 0.0,
+    max_rotas: int = 4,
+    criterio: str = "tempo",  # "tempo" ou "estacoes"
 ):
     if origem == destino:
         return []
@@ -169,7 +164,9 @@ def encontrar_melhores_rotas(
     if not nos_origem:
         return []
 
-    # Fila de prioridade: (custo_ordenacao, tempo_real, caminho_nos, passos)
+    # Fila de prioridade:
+    # - criterio == "tempo": ordena por (tempo_real, qtd_estacoes, qtd_baldeacoes)
+    # - criterio == "estacoes": ordena por (qtd_estacoes, qtd_baldeacoes, tempo_real)
     pq = []
     for no_ini in nos_origem:
         esp_ini = espera_linha.get(no_ini[1], 0.0)
@@ -182,23 +179,21 @@ def encontrar_melhores_rotas(
                 "detalhe": f"Espera média na plataforma ({esp_ini:.1f} min)",
             }
         ]
-        heapq.heappush(pq, (esp_ini, esp_ini, [no_ini], passo_ini))
+        chave_ord = (esp_ini, 0, 0) if criterio == "tempo" else (0, 0, esp_ini)
+        heapq.heappush(pq, (chave_ord, esp_ini, 0, 0, [no_ini], passo_ini))
 
     rotas_validas = []
     assinaturas_vistas = set()
     visitas_no = {}
 
     while pq and len(rotas_validas) < max_rotas:
-        custo_ord, tempo_real, caminho, passos = heapq.heappop(pq)
+        _, tempo_real, qtd_estacoes, qtd_bald, caminho, passos = heapq.heappop(pq)
         atual = caminho[-1]
 
-        # Chegou na estação de destino
         if atual[0] == destino:
-            # Descarta rotas cuja última ação foi baldear dentro do próprio destino
             if passos[-1]["etapa"] == "Baldeação":
                 continue
 
-            # Assinatura pela sequência de linhas + estações de transferência
             seq_linhas = []
             estacoes_troca = []
             for p in passos:
@@ -213,6 +208,7 @@ def encontrar_melhores_rotas(
                 rotas_validas.append(
                     {
                         "tempo_total": tempo_real,
+                        "qtd_estacoes": qtd_estacoes,
                         "linhas": seq_linhas,
                         "qtd_baldeacoes": len(estacoes_troca),
                         "estacoes_troca": estacoes_troca,
@@ -222,37 +218,55 @@ def encontrar_melhores_rotas(
             continue
 
         visitas_no[atual] = visitas_no.get(atual, 0) + 1
-        if visitas_no[atual] > max_rotas * 6:
+        if visitas_no[atual] > max_rotas * 8:
             continue
 
         for prox, peso_tempo, tipo, detalhe in grafo.get(atual, []):
             if prox in caminho:
                 continue
 
-            # Evita duas baldeações seguidas sem viajar de trem entre elas
             if tipo == "baldeacao" and passos[-1]["etapa"] == "Baldeação":
                 continue
 
-            penalidade = penalidade_baldeacao if tipo == "baldeacao" else 0.0
+            novo_tempo = tempo_real + peso_tempo
+            novas_estacoes = qtd_estacoes + (1 if tipo == "viagem" else 0)
+            novas_bald = qtd_bald + (1 if tipo == "baldeacao" else 0)
+
             novo_passo = {
                 "etapa": "Baldeação" if tipo == "baldeacao" else "Viagem",
-                "estacao": f"{atual[0]} → {prox[0]}" if tipo == "viagem" else f"{atual[0]} ({atual[1]} → {prox[1]})",
+                "estacao": f"{atual[0]} → {prox[0]}"
+                if tipo == "viagem"
+                else f"{atual[0]} ({atual[1]} → {prox[1]})",
                 "linha": prox[1],
                 "tempo_min": peso_tempo,
-                "detalhe": detalhe if tipo == "baldeacao" else f"Deslocamento entre estações ({peso_tempo:.1f} min)",
+                "detalhe": detalhe
+                if tipo == "baldeacao"
+                else f"Deslocamento entre estações ({peso_tempo:.1f} min)",
             }
 
+            chave_ord = (
+                (novo_tempo, novas_estacoes, novas_bald)
+                if criterio == "tempo"
+                else (novas_estacoes, novas_bald, novo_tempo)
+            )
             heapq.heappush(
                 pq,
                 (
-                    custo_ord + peso_tempo + penalidade,
-                    tempo_real + peso_tempo,
+                    chave_ord,
+                    novo_tempo,
+                    novas_estacoes,
+                    novas_bald,
                     caminho + [prox],
                     passos + [novo_passo],
                 ),
             )
 
-    return sorted(rotas_validas, key=lambda r: r["tempo_total"])
+    if criterio == "tempo":
+        return sorted(rotas_validas, key=lambda r: (r["tempo_total"], r["qtd_estacoes"]))
+    return sorted(
+        rotas_validas,
+        key=lambda r: (r["qtd_estacoes"], r["qtd_baldeacoes"], r["tempo_total"]),
+    )
 
 
 def resumir_passos_por_trecho(passos: list):
@@ -265,26 +279,32 @@ def resumir_passos_por_trecho(passos: list):
                     "Etapa": p["etapa"],
                     "Local / Trecho": p["estacao"],
                     "Linha": p["linha"],
-                    "Paradas": 0,
+                    "Estações": 0,
                     "Tempo (min)": p["tempo_min"],
                     "Detalhes": p["detalhe"],
                 }
             )
-        else:  # Viagem
+        else:
             origem_t, destino_t = p["estacao"].split(" → ")
-            if blocos and blocos[-1]["Etapa"] == "Trecho de trem" and blocos[-1]["Linha"] == p["linha"]:
+            if (
+                blocos
+                and blocos[-1]["Etapa"] == "Trecho de trem"
+                and blocos[-1]["Linha"] == p["linha"]
+            ):
                 ini_atual = blocos[-1]["Local / Trecho"].split(" → ")[0]
                 blocos[-1]["Local / Trecho"] = f"{ini_atual} → {destino_t}"
-                blocos[-1]["Paradas"] += 1
+                blocos[-1]["Estações"] += 1
                 blocos[-1]["Tempo (min)"] += p["tempo_min"]
-                blocos[-1]["Detalhes"] = f"{blocos[-1]['Paradas']} estação(ões) percorrida(s)"
+                blocos[-1]["Detalhes"] = (
+                    f"{blocos[-1]['Estações']} estação(ões) percorrida(s)"
+                )
             else:
                 blocos.append(
                     {
                         "Etapa": "Trecho de trem",
                         "Local / Trecho": f"{origem_t} → {destino_t}",
                         "Linha": p["linha"],
-                        "Paradas": 1,
+                        "Estações": 1,
                         "Tempo (min)": p["tempo_min"],
                         "Detalhes": "1 estação percorrida",
                     }
@@ -295,13 +315,13 @@ def resumir_passos_por_trecho(passos: list):
 # --- INTERFACE STREAMLIT ---
 st.title("🚇 Roteirizador sobre Trilhos — Região Metropolitana de SP")
 st.markdown(
-    "Calcule e compare os trajetos mais rápidos entre estações considerando "
-    "**deslocamento entre estações**, **caminhada nas baldeações** e **tempo médio de espera na plataforma**."
+    "Compare trajetos na malha metroferroviária por **menor tempo total de viagem** "
+    "ou **menor quantidade de estações percorridas**."
 )
 
 df_trechos, df_integ, df_espera = carregar_rede(ARQUIVO_EXCEL)
 
-# Barra lateral: Cenário Operacional e Linhas Ativas
+# Barra lateral
 with st.sidebar:
     st.header("⚙️ Parâmetros da Viagem")
 
@@ -370,10 +390,14 @@ grafo, lista_estacoes, espera_linha = construir_grafo(
     espera_expresso_planejada=espera_expresso_val,
 )
 
-# Seleção de Origem e Destino
+# Seleção compartilhada de Origem e Destino
 col_orig, col_dest = st.columns(2)
 idx_osasco = lista_estacoes.index("Osasco") if "Osasco" in lista_estacoes else 0
-idx_luz = lista_estacoes.index("Luz") if "Luz" in lista_estacoes else min(1, len(lista_estacoes) - 1)
+idx_luz = (
+    lista_estacoes.index("Luz")
+    if "Luz" in lista_estacoes
+    else min(1, len(lista_estacoes) - 1)
+)
 
 with col_orig:
     estacao_origem = st.selectbox(
@@ -393,69 +417,156 @@ if estacao_origem == estacao_destino:
     st.warning("Selecione estações diferentes para origem e destino.")
     st.stop()
 
-rotas = encontrar_melhores_rotas(
-    grafo=grafo,
-    espera_linha=espera_linha,
-    origem=estacao_origem,
-    destino=estacao_destino,
-    max_rotas=qtd_alternativas,
+st.divider()
+
+# Abas de visualização: Tempo (Principal) vs Quantidade de Estações
+aba_tempo, aba_estacoes = st.tabs(
+    ["⏱️ Menor Tempo de Viagem", "🚉 Menor Quantidade de Estações"]
 )
 
-if not rotas:
-    st.error("Não foi possível encontrar um caminho conectado entre essas estações com as linhas ativas.")
-    st.stop()
-
-st.divider()
-st.subheader(f"🧭 Opções de Trajeto: {estacao_origem} → {estacao_destino} ({faixa_escolhida})")
-
-# Cartões comparativos das rotas encontradas
-cols_resumo = st.columns(len(rotas))
-melhor_tempo = rotas[0]["tempo_total"]
-
-for idx, rota in enumerate(rotas):
-    diff = rota["tempo_total"] - melhor_tempo
-    delta_txt = "Mais rápido" if idx == 0 else f"+{diff:.1f} min"
-    with cols_resumo[idx]:
-        st.metric(
-            label=f"Opção {idx + 1} ({rota['qtd_baldeacoes']} baldeação(ões))",
-            value=f"{rota['tempo_total']:.1f} min",
-            delta=delta_txt,
-            delta_color="normal" if idx == 0 else "inverse",
-        )
-        trajeto_html = formatar_trajeto_colorido(rota, estacao_destino)
-        st.markdown(
-            f"<div style='font-size: 0.9rem; line-height: 1.5; margin-top: -8px;'>{trajeto_html}</div>",
-            unsafe_allow_html=True,
-        )
-
-# Detalhamento passo a passo de cada opção
-for idx, rota in enumerate(rotas):
-    titulo_exp = (
-        f"Opção {idx + 1} — {rota['tempo_total']:.1f} min | "
-        f"{rota['qtd_baldeacoes']} baldeação(ões) | "
-        f"{' → '.join(rota['linhas'])}"
+# ==============================================================================
+# ABA 1: MENOR TEMPO DE VIAGEM
+# ==============================================================================
+with aba_tempo:
+    st.subheader(
+        f"🧭 Trajetos mais rápidos: {estacao_origem} → {estacao_destino} ({faixa_escolhida})"
     )
-    with st.expander(titulo_exp, expanded=(idx == 0)):
-        df_detalhe = resumir_passos_por_trecho(rota["passos"])
-        df_detalhe["Tempo (min)"] = df_detalhe["Tempo (min)"].map(lambda x: f"{x:.1f}")
-        st.dataframe(
-            df_detalhe[["Etapa", "Local / Trecho", "Linha", "Tempo (min)", "Detalhes"]],
-            use_container_width=True,
-            hide_index=True,
-        )
 
-        # Métricas internas da rota (Espera vs. Caminhada vs. Trem)
-        t_espera_tot = sum(
-            p["tempo_min"] for p in rota["passos"] if p["etapa"] == "Embarque inicial"
-        )
-        t_trem_tot = sum(
-            p["tempo_min"] for p in rota["passos"] if p["etapa"] == "Viagem"
-        )
-        t_bald_tot = sum(
-            p["tempo_min"] for p in rota["passos"] if p["etapa"] == "Baldeação"
-        )
-        st.caption(
-            f"Composição do tempo: **{t_trem_tot:.1f} min** dentro dos trens | "
-            f"**{t_espera_tot:.1f} min** de espera inicial | "
-            f"**{t_bald_tot:.1f} min** em baldeações (caminhada + espera do próximo trem)."
-        )
+    rotas_tempo = encontrar_melhores_rotas(
+        grafo=grafo,
+        espera_linha=espera_linha,
+        origem=estacao_origem,
+        destino=estacao_destino,
+        max_rotas=qtd_alternativas,
+        criterio="tempo",
+    )
+
+    if not rotas_tempo:
+        st.error("Não foi possível encontrar um caminho conectado entre essas estações.")
+    else:
+        cols_resumo = st.columns(len(rotas_tempo))
+        melhor_tempo = rotas_tempo[0]["tempo_total"]
+
+        for idx, rota in enumerate(rotas_tempo):
+            diff = rota["tempo_total"] - melhor_tempo
+            delta_txt = "Mais rápido" if idx == 0 else f"+{diff:.1f} min"
+            with cols_resumo[idx]:
+                st.metric(
+                    label=f"Opção {idx + 1} ({rota['qtd_baldeacoes']} baldeação(ões))",
+                    value=f"{rota['tempo_total']:.1f} min",
+                    delta=delta_txt,
+                    delta_color="normal" if idx == 0 else "inverse",
+                )
+                trajeto_html = formatar_trajeto_colorido(rota, estacao_destino)
+                st.markdown(
+                    f"<div style='font-size: 0.9rem; line-height: 1.5; margin-top: -8px;'>{trajeto_html}</div>",
+                    unsafe_allow_html=True,
+                )
+
+        st.markdown("")
+        for idx, rota in enumerate(rotas_tempo):
+            titulo_exp = (
+                f"Opção {idx + 1} — {rota['tempo_total']:.1f} min | "
+                f"{rota['qtd_estacoes']} estações | "
+                f"{rota['qtd_baldeacoes']} baldeação(ões) | "
+                f"{' → '.join(rota['linhas'])}"
+            )
+            with st.expander(titulo_exp, expanded=(idx == 0)):
+                df_detalhe = resumir_passos_por_trecho(rota["passos"])
+                df_detalhe["Tempo (min)"] = df_detalhe["Tempo (min)"].map(
+                    lambda x: f"{x:.1f}"
+                )
+                st.dataframe(
+                    df_detalhe[
+                        ["Etapa", "Local / Trecho", "Linha", "Estações", "Tempo (min)", "Detalhes"]
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+                t_espera_tot = sum(
+                    p["tempo_min"]
+                    for p in rota["passos"]
+                    if p["etapa"] == "Embarque inicial"
+                )
+                t_trem_tot = sum(
+                    p["tempo_min"] for p in rota["passos"] if p["etapa"] == "Viagem"
+                )
+                t_bald_tot = sum(
+                    p["tempo_min"] for p in rota["passos"] if p["etapa"] == "Baldeação"
+                )
+                st.caption(
+                    f"Composição: **{t_trem_tot:.1f} min** nos trens | "
+                    f"**{t_espera_tot:.1f} min** espera inicial | "
+                    f"**{t_bald_tot:.1f} min** baldeações | "
+                    f"**{rota['qtd_estacoes']}** estações percorridas."
+                )
+
+# ==============================================================================
+# ABA 2: MENOR QUANTIDADE DE ESTAÇÕES (SALTOS / NÓS NO GRAFO)
+# ==============================================================================
+with aba_estacoes:
+    st.subheader(
+        f"🚉 Trajetos com menos estações: {estacao_origem} → {estacao_destino}"
+    )
+    st.caption(
+        "Ordenado pela menor quantidade de estações percorridas (saltos no grafo), "
+        "usando o menor número de baldeações como critério de desempate."
+    )
+
+    rotas_estacoes = encontrar_melhores_rotas(
+        grafo=grafo,
+        espera_linha=espera_linha,
+        origem=estacao_origem,
+        destino=estacao_destino,
+        max_rotas=qtd_alternativas,
+        criterio="estacoes",
+    )
+
+    if not rotas_estacoes:
+        st.error("Não foi possível encontrar um caminho conectado entre essas estações.")
+    else:
+        cols_est = st.columns(len(rotas_estacoes))
+        menor_qtd_est = rotas_estacoes[0]["qtd_estacoes"]
+
+        for idx, rota in enumerate(rotas_estacoes):
+            diff_est = rota["qtd_estacoes"] - menor_qtd_est
+            delta_est_txt = (
+                "Menos estações"
+                if idx == 0 and diff_est == 0
+                else ("Mesma qtd." if diff_est == 0 else f"+{diff_est} estação(ões)")
+            )
+            with cols_est[idx]:
+                st.metric(
+                    label=f"Opção {idx + 1} ({rota['qtd_baldeacoes']} baldeação(ões))",
+                    value=f"{rota['qtd_estacoes']} estações",
+                    delta=delta_est_txt,
+                    delta_color="normal" if diff_est == 0 else "inverse",
+                )
+                st.caption(f"Tempo estimado: **{rota['tempo_total']:.1f} min**")
+                trajeto_html = formatar_trajeto_colorido(rota, estacao_destino)
+                st.markdown(
+                    f"<div style='font-size: 0.9rem; line-height: 1.5; margin-top: -4px;'>{trajeto_html}</div>",
+                    unsafe_allow_html=True,
+                )
+
+        st.markdown("")
+        for idx, rota in enumerate(rotas_estacoes):
+            titulo_exp_est = (
+                f"Opção {idx + 1} — {rota['qtd_estacoes']} estações | "
+                f"{rota['qtd_baldeacoes']} baldeação(ões) | "
+                f"Tempo est.: {rota['tempo_total']:.1f} min | "
+                f"{' → '.join(rota['linhas'])}"
+            )
+            with st.expander(titulo_exp_est, expanded=(idx == 0)):
+                df_det_est = resumir_passos_por_trecho(rota["passos"])
+                df_det_est["Tempo (min)"] = df_det_est["Tempo (min)"].map(
+                    lambda x: f"{x:.1f}"
+                )
+                st.dataframe(
+                    df_det_est[
+                        ["Etapa", "Local / Trecho", "Linha", "Estações", "Tempo (min)", "Detalhes"]
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
