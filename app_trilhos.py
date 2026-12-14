@@ -71,7 +71,6 @@ def carregar_rede(caminho_excel: str):
     df_trechos = pd.read_excel(xls, sheet_name="Tempo entre estações")
     df_integ = pd.read_excel(xls, sheet_name="Tempo de integração")
     df_espera = pd.read_excel(xls, sheet_name="Tempo média de espera")
-    df_espera = pd.read_excel(xls, sheet_name="Coordenadas")
 
     for df in (df_trechos, df_integ, df_espera):
         for col in df.select_dtypes(include="object").columns:
@@ -86,7 +85,9 @@ def carregar_rede(caminho_excel: str):
     coords_dict = {}
     if "Coordenadas" in xls.sheet_names:
         df_coords = pd.read_excel(xls, sheet_name="Coordenadas")
-        df_coords["Estacao"] = df_coords["Estacao"].astype(str).str.strip().replace(mapa_nomes)
+        df_coords["Estacao"] = (
+            df_coords["Estacao"].astype(str).str.strip().replace(mapa_nomes)
+        )
         for _, r in df_coords.dropna(subset=["Latitude", "Longitude"]).iterrows():
             coords_dict[r["Estacao"]] = (float(r["Latitude"]), float(r["Longitude"]))
 
@@ -158,11 +159,11 @@ def construir_grafo(
 
     return grafo, sorted(estacoes_set), espera_linha
 
+
 def desenhar_diagrama_rota(rota: dict, estacao_origem: str, estacao_destino: str):
     """Desenha um mapa esquemático linear colorido da rota selecionada."""
     passos = rota["passos"]
 
-    # Reconstrói a lista ordenada de nós: (estacao, linha, tipo_evento, tempo_acumulado, detalhe)
     nos_plot = []
     tempo_acum = 0.0
 
@@ -190,7 +191,6 @@ def desenhar_diagrama_rota(rota: dict, estacao_origem: str, estacao_destino: str
                 }
             )
         elif p["etapa"] == "Baldeação":
-            # Marca o ponto anterior como baldeação e inicia o novo segmento na nova linha
             if nos_plot:
                 nos_plot[-1]["evento"] = "Baldeação"
                 nos_plot[-1]["detalhe"] = f"Baldeação → {p['linha']}: {p['detalhe']}"
@@ -208,18 +208,14 @@ def desenhar_diagrama_rota(rota: dict, estacao_origem: str, estacao_destino: str
     if nos_plot:
         nos_plot[-1]["evento"] = "Destino"
 
-    # Atribui posição X sequencial (estações de baldeação mantêm o mesmo X para conectar verticalmente)
-    xs = []
     x_atual = 0
     for idx, no in enumerate(nos_plot):
         if idx > 0 and no["evento"] != "Baldeação_Entrada":
             x_atual += 1
-        xs.append(x_atual)
         no["x"] = x_atual
 
     fig = go.Figure()
 
-    # 1. Desenha os segmentos de linha coloridos por linha utilizada
     segmentos = []
     seg_atual = [nos_plot[0]]
     for no in nos_plot[1:]:
@@ -250,7 +246,6 @@ def desenhar_diagrama_rota(rota: dict, estacao_origem: str, estacao_destino: str
             )
         )
 
-    # 2. Desenha os pontos das estações (destacando Origem, Baldeações e Destino)
     for no in nos_plot:
         if no["evento"] == "Baldeação_Entrada":
             continue
@@ -366,7 +361,6 @@ def desenhar_mapa_geografico(rota: dict, coords_dict: dict):
 
     nos_geo[-1]["evento"] = "Destino"
 
-    # Separa segmentos contínuos por linha para colorir cada trecho
     segmentos = []
     seg_atual = [nos_geo[0]]
     for no in nos_geo[1:]:
@@ -399,7 +393,6 @@ def desenhar_mapa_geografico(rota: dict, coords_dict: dict):
             )
         )
 
-    # Adiciona marcadores das estações (destaque para Origem, Baldeação e Destino)
     for no in nos_geo:
         if no["evento"] == "Baldeação_Entrada":
             continue
@@ -455,7 +448,7 @@ def encontrar_melhores_rotas(
     origem: str,
     destino: str,
     max_rotas: int = 4,
-    criterio: str = "tempo",  # "tempo" ou "estacoes"
+    criterio: str = "tempo",
 ):
     if origem == destino:
         return []
@@ -464,7 +457,6 @@ def encontrar_melhores_rotas(
     if not nos_origem:
         return []
 
-    # Linhas que já passam diretamente na estação de origem
     linhas_na_origem = {no[1] for no in nos_origem}
 
     pq = []
@@ -502,7 +494,6 @@ def encontrar_melhores_rotas(
                 if p["etapa"] == "Baldeação":
                     estacoes_troca.append(p["estacao"])
 
-            # Deduplica pela sequência de linhas usadas (mantém sempre a melhor versão daquela combinação)
             assinatura = tuple(seq_linhas)
             if assinatura not in assinaturas_vistas:
                 assinaturas_vistas.add(assinatura)
@@ -527,16 +518,10 @@ def encontrar_melhores_rotas(
                 continue
 
             if tipo == "baldeacao":
-                # 1. Evita duas baldeações seguidas sem andar de trem
                 if passos[-1]["etapa"] == "Baldeação":
                     continue
-
-                # 2. Evita pegar uma linha na origem apenas para baldear depois para outra linha
-                # que já passava diretamente na própria estação de origem
                 if prox[1] in linhas_na_origem and prox[1] != caminho[0][1]:
                     continue
-
-                # 3. Evita voltar para uma linha já utilizada anteriormente no mesmo trajeto
                 linhas_ja_usadas = {no[1] for no in caminho}
                 if prox[1] in linhas_ja_usadas:
                     continue
@@ -632,7 +617,7 @@ st.markdown(
     "ou **menor quantidade de estações percorridas**."
 )
 
-df_trechos, df_integ, df_espera = carregar_rede(ARQUIVO_EXCEL)
+df_trechos, df_integ, df_espera, coords_dict = carregar_rede(ARQUIVO_EXCEL)
 
 # Barra lateral
 with st.sidebar:
@@ -815,7 +800,8 @@ with aba_tempo:
                     f"**{rota['qtd_estacoes']}** estações percorridas."
                 )
 
-st.markdown("### 🗺️ Traçado da Rota Selecionada")
+        st.divider()
+        st.markdown("### 🗺️ Traçado da Rota Selecionada")
         opcoes_nomes = [
             f"Opção {i + 1} ({r['tempo_total']:.1f} min — {' → '.join(nome_curto_linha(l) for l in r['linhas'])})"
             for i, r in enumerate(rotas_tempo)
@@ -829,13 +815,11 @@ st.markdown("### 🗺️ Traçado da Rota Selecionada")
 
         rota_selecionada = rotas_tempo[escolha_tracado]
 
-        # 1. Diagrama esquemático linear (mantido no topo)
         st.plotly_chart(
             desenhar_diagrama_rota(rota_selecionada, estacao_origem, estacao_destino),
             use_container_width=True,
         )
 
-        # 2. Mapa geográfico real logo abaixo
         fig_mapa = desenhar_mapa_geografico(rota_selecionada, coords_dict)
         if fig_mapa is not None:
             st.plotly_chart(fig_mapa, use_container_width=True)
@@ -912,3 +896,31 @@ with aba_estacoes:
                     use_container_width=True,
                     hide_index=True,
                 )
+
+        st.divider()
+        st.markdown("### 🗺️ Traçado da Rota Selecionada")
+        opcoes_nomes_est = [
+            f"Opção {i + 1} ({r['qtd_estacoes']} estações — {' → '.join(nome_curto_linha(l) for l in r['linhas'])})"
+            for i, r in enumerate(rotas_estacoes)
+        ]
+        escolha_tracado_est = st.selectbox(
+            "Selecione a opção para visualizar o diagrama e o mapa:",
+            options=range(len(rotas_estacoes)),
+            format_func=lambda idx: opcoes_nomes_est[idx],
+            key="select_tracado_estacoes",
+        )
+
+        rota_sel_est = rotas_estacoes[escolha_tracado_est]
+
+        st.plotly_chart(
+            desenhar_diagrama_rota(rota_sel_est, estacao_origem, estacao_destino),
+            use_container_width=True,
+        )
+
+        fig_mapa_est = desenhar_mapa_geografico(rota_sel_est, coords_dict)
+        if fig_mapa_est is not None:
+            st.plotly_chart(fig_mapa_est, use_container_width=True)
+        else:
+            st.info(
+                "Aba 'Coordenadas' não encontrada ou sem pontos suficientes para traçar o mapa geográfico."
+            )
