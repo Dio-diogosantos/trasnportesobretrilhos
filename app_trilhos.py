@@ -164,9 +164,9 @@ def encontrar_melhores_rotas(
     if not nos_origem:
         return []
 
-    # Fila de prioridade:
-    # - criterio == "tempo": ordena por (tempo_real, qtd_estacoes, qtd_baldeacoes)
-    # - criterio == "estacoes": ordena por (qtd_estacoes, qtd_baldeacoes, tempo_real)
+    # Linhas que já passam diretamente na estação de origem
+    linhas_na_origem = {no[1] for no in nos_origem}
+
     pq = []
     for no_ini in nos_origem:
         esp_ini = espera_linha.get(no_ini[1], 0.0)
@@ -202,7 +202,8 @@ def encontrar_melhores_rotas(
                 if p["etapa"] == "Baldeação":
                     estacoes_troca.append(p["estacao"])
 
-            assinatura = (tuple(seq_linhas), tuple(estacoes_troca))
+            # Deduplica pela sequência de linhas usadas (mantém sempre a melhor versão daquela combinação)
+            assinatura = tuple(seq_linhas)
             if assinatura not in assinaturas_vistas:
                 assinaturas_vistas.add(assinatura)
                 rotas_validas.append(
@@ -218,15 +219,27 @@ def encontrar_melhores_rotas(
             continue
 
         visitas_no[atual] = visitas_no.get(atual, 0) + 1
-        if visitas_no[atual] > max_rotas * 8:
+        if visitas_no[atual] > max_rotas * 10:
             continue
 
         for prox, peso_tempo, tipo, detalhe in grafo.get(atual, []):
             if prox in caminho:
                 continue
 
-            if tipo == "baldeacao" and passos[-1]["etapa"] == "Baldeação":
-                continue
+            if tipo == "baldeacao":
+                # 1. Evita duas baldeações seguidas sem andar de trem
+                if passos[-1]["etapa"] == "Baldeação":
+                    continue
+
+                # 2. Evita pegar uma linha na origem apenas para baldear depois para outra linha
+                # que já passava diretamente na própria estação de origem
+                if prox[1] in linhas_na_origem and prox[1] != caminho[0][1]:
+                    continue
+
+                # 3. Evita voltar para uma linha já utilizada anteriormente no mesmo trajeto
+                linhas_ja_usadas = {no[1] for no in caminho}
+                if prox[1] in linhas_ja_usadas:
+                    continue
 
             novo_tempo = tempo_real + peso_tempo
             novas_estacoes = qtd_estacoes + (1 if tipo == "viagem" else 0)
