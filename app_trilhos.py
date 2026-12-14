@@ -71,6 +71,7 @@ def carregar_rede(caminho_excel: str):
     df_trechos = pd.read_excel(xls, sheet_name="Tempo entre estações")
     df_integ = pd.read_excel(xls, sheet_name="Tempo de integração")
     df_espera = pd.read_excel(xls, sheet_name="Tempo média de espera")
+    df_espera = pd.read_excel(xls, sheet_name="Coordenadas")
 
     for df in (df_trechos, df_integ, df_espera):
         for col in df.select_dtypes(include="object").columns:
@@ -297,6 +298,153 @@ def desenhar_diagrama_rota(rota: dict, estacao_origem: str, estacao_destino: str
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
         plot_bgcolor="rgba(0,0,0,0)",
         paper_bgcolor="rgba(0,0,0,0)",
+    )
+    return fig
+
+
+def desenhar_mapa_geografico(rota: dict, coords_dict: dict):
+    """Desenha o traçado real da rota sobre o mapa da Região Metropolitana de SP."""
+    if not coords_dict:
+        return None
+
+    nos_geo = []
+    tempo_acum = 0.0
+
+    for p in rota["passos"]:
+        tempo_acum += p["tempo_min"]
+        if p["etapa"] == "Embarque inicial":
+            est = p["estacao"]
+            if est in coords_dict:
+                lat, lon = coords_dict[est]
+                nos_geo.append(
+                    {
+                        "estacao": est,
+                        "linha": p["linha"],
+                        "evento": "Origem",
+                        "tempo_acum": tempo_acum,
+                        "detalhe": p["detalhe"],
+                        "lat": lat,
+                        "lon": lon,
+                    }
+                )
+        elif p["etapa"] == "Viagem":
+            _, dest_trecho = p["estacao"].split(" → ")
+            if dest_trecho in coords_dict:
+                lat, lon = coords_dict[dest_trecho]
+                nos_geo.append(
+                    {
+                        "estacao": dest_trecho,
+                        "linha": p["linha"],
+                        "evento": "Parada",
+                        "tempo_acum": tempo_acum,
+                        "detalhe": p["detalhe"],
+                        "lat": lat,
+                        "lon": lon,
+                    }
+                )
+        elif p["etapa"] == "Baldeação":
+            if nos_geo:
+                nos_geo[-1]["evento"] = "Baldeação"
+                nos_geo[-1]["detalhe"] = f"Baldeação → {p['linha']}: {p['detalhe']}"
+            est_bald = p["estacao"].split(" (")[0].strip()
+            if est_bald in coords_dict:
+                lat, lon = coords_dict[est_bald]
+                nos_geo.append(
+                    {
+                        "estacao": est_bald,
+                        "linha": p["linha"],
+                        "evento": "Baldeação_Entrada",
+                        "tempo_acum": tempo_acum,
+                        "detalhe": p["detalhe"],
+                        "lat": lat,
+                        "lon": lon,
+                    }
+                )
+
+    if len(nos_geo) < 2:
+        return None
+
+    nos_geo[-1]["evento"] = "Destino"
+
+    # Separa segmentos contínuos por linha para colorir cada trecho
+    segmentos = []
+    seg_atual = [nos_geo[0]]
+    for no in nos_geo[1:]:
+        if no["evento"] == "Baldeação_Entrada":
+            segmentos.append(seg_atual)
+            seg_atual = [no]
+        else:
+            seg_atual.append(no)
+    segmentos.append(seg_atual)
+
+    fig = go.Figure()
+    linhas_legenda = set()
+
+    for seg in segmentos:
+        linha_nome = seg[0]["linha"]
+        cor = CORES_LINHAS.get(linha_nome, "#333333")
+        mostrar_leg = linha_nome not in linhas_legenda
+        linhas_legenda.add(linha_nome)
+
+        fig.add_trace(
+            go.Scattermap(
+                lat=[n["lat"] for n in seg],
+                lon=[n["lon"] for n in seg],
+                mode="lines",
+                line=dict(width=5, color=cor),
+                name=linha_nome,
+                legendgroup=linha_nome,
+                showlegend=mostrar_leg,
+                hoverinfo="skip",
+            )
+        )
+
+    # Adiciona marcadores das estações (destaque para Origem, Baldeação e Destino)
+    for no in nos_geo:
+        if no["evento"] == "Baldeação_Entrada":
+            continue
+        cor = CORES_LINHAS.get(no["linha"], "#333333")
+        eh_destaque = no["evento"] in ("Origem", "Baldeação", "Destino")
+
+        fig.add_trace(
+            go.Scattermap(
+                lat=[no["lat"]],
+                lon=[no["lon"]],
+                mode="markers+text" if eh_destaque else "markers",
+                marker=dict(
+                    size=14 if eh_destaque else 8,
+                    color=cor,
+                ),
+                text=[no["estacao"]] if eh_destaque else [""],
+                textposition="top right",
+                showlegend=False,
+                hovertemplate=(
+                    f"<b>{no['estacao']}</b> ({no['evento']})<br>"
+                    f"Linha: {no['linha']}<br>"
+                    f"Tempo acumulado: {no['tempo_acum']:.1f} min<br>"
+                    f"{no['detalhe']}<extra></extra>"
+                ),
+            )
+        )
+
+    lat_centro = sum(n["lat"] for n in nos_geo) / len(nos_geo)
+    lon_centro = sum(n["lon"] for n in nos_geo) / len(nos_geo)
+
+    fig.update_layout(
+        map=dict(
+            style="open-street-map",
+            center=dict(lat=lat_centro, lon=lon_centro),
+            zoom=11,
+        ),
+        height=460,
+        margin=dict(l=0, r=0, t=35, b=0),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.01,
+            xanchor="left",
+            x=0,
+        ),
     )
     return fig
 
@@ -667,20 +815,34 @@ with aba_tempo:
                     f"**{rota['qtd_estacoes']}** estações percorridas."
                 )
 
-st.markdown("### 🗺️ Traçado Esquemático da Rota")
-opcoes_nomes = [
-    f"Opção {i + 1} ({r['tempo_total']:.1f} min — {' → '.join(nome_curto_linha(l) for l in r['linhas'])})"
-    for i, r in enumerate(rotas_tempo)
-]
-escolha_tracado = st.selectbox(
-    "Selecione a opção para visualizar o diagrama de estações:",
-    options=range(len(rotas_tempo)),
-    format_func=lambda idx: opcoes_nomes[idx],
-)
-st.plotly_chart(
-    desenhar_diagrama_rota(rotas_tempo[escolha_tracado], estacao_origem, estacao_destino),
-    use_container_width=True,
-)
+st.markdown("### 🗺️ Traçado da Rota Selecionada")
+        opcoes_nomes = [
+            f"Opção {i + 1} ({r['tempo_total']:.1f} min — {' → '.join(nome_curto_linha(l) for l in r['linhas'])})"
+            for i, r in enumerate(rotas_tempo)
+        ]
+        escolha_tracado = st.selectbox(
+            "Selecione a opção para visualizar o diagrama e o mapa:",
+            options=range(len(rotas_tempo)),
+            format_func=lambda idx: opcoes_nomes[idx],
+            key="select_tracado_tempo",
+        )
+
+        rota_selecionada = rotas_tempo[escolha_tracado]
+
+        # 1. Diagrama esquemático linear (mantido no topo)
+        st.plotly_chart(
+            desenhar_diagrama_rota(rota_selecionada, estacao_origem, estacao_destino),
+            use_container_width=True,
+        )
+
+        # 2. Mapa geográfico real logo abaixo
+        fig_mapa = desenhar_mapa_geografico(rota_selecionada, coords_dict)
+        if fig_mapa is not None:
+            st.plotly_chart(fig_mapa, use_container_width=True)
+        else:
+            st.info(
+                "Aba 'Coordenadas' não encontrada ou sem pontos suficientes para traçar o mapa geográfico."
+            )
 
 # ==============================================================================
 # ABA 2: MENOR QUANTIDADE DE ESTAÇÕES (SALTOS / NÓS NO GRAFO)
