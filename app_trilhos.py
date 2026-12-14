@@ -659,6 +659,21 @@ with aba_tempo:
                     f"**{rota['qtd_estacoes']}** estações percorridas."
                 )
 
+st.markdown("### 🗺️ Traçado Esquemático da Rota")
+opcoes_nomes = [
+    f"Opção {i + 1} ({r['tempo_total']:.1f} min — {' → '.join(nome_curto_linha(l) for l in r['linhas'])})"
+    for i, r in enumerate(rotas_tempo)
+]
+escolha_tracado = st.selectbox(
+    "Selecione a opção para visualizar o diagrama de estações:",
+    options=range(len(rotas_tempo)),
+    format_func=lambda idx: opcoes_nomes[idx],
+)
+st.plotly_chart(
+    desenhar_diagrama_rota(rotas_tempo[escolha_tracado], estacao_origem, estacao_destino),
+    use_container_width=True,
+)
+
 # ==============================================================================
 # ABA 2: MENOR QUANTIDADE DE ESTAÇÕES (SALTOS / NÓS NO GRAFO)
 # ==============================================================================
