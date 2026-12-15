@@ -818,16 +818,16 @@ with aba_tempo:
         st.plotly_chart(
             desenhar_diagrama_rota(rota_selecionada, estacao_origem, estacao_destino),
             use_container_width=True,
+            key="diagrama_tempo",
         )
 
         fig_mapa = desenhar_mapa_geografico(rota_selecionada, coords_dict)
         if fig_mapa is not None:
-            st.plotly_chart(fig_mapa, use_container_width=True)
-        else:
-            st.info(
-                "Aba 'Coordenadas' não encontrada ou sem pontos suficientes para traçar o mapa geográfico."
+            st.plotly_chart(
+                fig_mapa,
+                use_container_width=True,
+                key="mapa_tempo",
             )
-
 # ==============================================================================
 # ABA 2: MENOR QUANTIDADE DE ESTAÇÕES (SALTOS / NÓS NO GRAFO)
 # ==============================================================================
@@ -915,12 +915,13 @@ with aba_estacoes:
         st.plotly_chart(
             desenhar_diagrama_rota(rota_sel_est, estacao_origem, estacao_destino),
             use_container_width=True,
+            key="diagrama_estacoes",
         )
 
         fig_mapa_est = desenhar_mapa_geografico(rota_sel_est, coords_dict)
         if fig_mapa_est is not None:
-            st.plotly_chart(fig_mapa_est, use_container_width=True)
-        else:
-            st.info(
-                "Aba 'Coordenadas' não encontrada ou sem pontos suficientes para traçar o mapa geográfico."
+            st.plotly_chart(
+                fig_mapa_est,
+                use_container_width=True,
+                key="mapa_estacoes",
             )
