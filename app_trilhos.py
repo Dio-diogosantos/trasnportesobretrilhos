@@ -1,10 +1,10 @@
 import heapq
-import pandas as pd
-import streamlit as st
-import plotly.graph_objects as go
 from io import BytesIO
-import requests
+import pandas as pd
 from PIL import Image
+import plotly.graph_objects as go
+import requests
+import streamlit as st
 
 st.set_page_config(
     page_title="Roteirizador Trilhos SP",
@@ -13,6 +13,8 @@ st.set_page_config(
 )
 
 ARQUIVO_EXCEL = "Trasnporte sobre trilhos.xlsx"
+URL_MAPA_OFICIAL = "https://www.metrocptm.com.br/wp-content/uploads/2025/08/mapa-metropolitano-2025-atualizado-1.jpeg"
+BASE_W, BASE_H = 686.0, 1024.0
 
 CORES_LINHAS = {
     "Linha 1 - Azul": "#0455A1",
@@ -67,8 +69,6 @@ def formatar_trajeto_colorido(rota: dict, estacao_destino: str) -> str:
 
     return " <span style='color: #888888;'>→</span> ".join(segmentos_html)
 
-URL_MAPA_OFICIAL = "https://www.metrocptm.com.br/wp-content/uploads/2025/08/mapa-metropolitano-2025-atualizado-1.jpeg"
-
 
 @st.cache_data
 def carregar_imagem_mapa(url: str):
@@ -76,190 +76,6 @@ def carregar_imagem_mapa(url: str):
     resp.raise_for_status()
     img = Image.open(BytesIO(resp.content))
     return img, img.size  # (largura, altura)
-
-
-def desenhar_sobre_mapa_oficial(rota: dict, pixels_dict: dict):
-    """Desenha o trajeto selecionado diretamente sobre a arte do mapa metropolitano de SP."""
-    if not pixels_dict:
-        return None
-
-    img, (largura, altura) = carregar_imagem_mapa(URL_MAPA_OFICIAL)
-
-    nos_px = []
-    tempo_acum = 0.0
-
-    for p in rota["passos"]:
-        tempo_acum += p["tempo_min"]
-        if p["etapa"] == "Embarque inicial":
-            est = p["estacao"]
-            if est in pixels_dict:
-                px_x, px_y = pixels_dict[est]
-                nos_px.append(
-                    {
-                        "estacao": est,
-                        "linha": p["linha"],
-                        "evento": "Origem",
-                        "tempo_acum": tempo_acum,
-                        "detalhe": p["detalhe"],
-                        "x": px_x,
-                        "y": px_y,
-                    }
-                )
-        elif p["etapa"] == "Viagem":
-            _, dest_trecho = p["estacao"].split(" → ")
-            if dest_trecho in pixels_dict:
-                px_x, px_y = pixels_dict[dest_trecho]
-                nos_px.append(
-                    {
-                        "estacao": dest_trecho,
-                        "linha": p["linha"],
-                        "evento": "Parada",
-                        "tempo_acum": tempo_acum,
-                        "detalhe": p["detalhe"],
-                        "x": px_x,
-                        "y": px_y,
-                    }
-                )
-        elif p["etapa"] == "Baldeação":
-            if nos_px:
-                nos_px[-1]["evento"] = "Baldeação"
-                nos_px[-1]["detalhe"] = f"Baldeação → {p['linha']}: {p['detalhe']}"
-            est_bald = p["estacao"].split(" (")[0].strip()
-            if est_bald in pixels_dict:
-                px_x, px_y = pixels_dict[est_bald]
-                nos_px.append(
-                    {
-                        "estacao": est_bald,
-                        "linha": p["linha"],
-                        "evento": "Baldeação_Entrada",
-                        "tempo_acum": tempo_acum,
-                        "detalhe": p["detalhe"],
-                        "x": px_x,
-                        "y": px_y,
-                    }
-                )
-
-    if len(nos_px) < 2:
-        return None
-
-    nos_px[-1]["evento"] = "Destino"
-
-    fig = go.Figure()
-
-    # Imagem oficial como plano de fundo
-    fig.add_layout_image(
-        dict(
-            source=img,
-            xref="x",
-            yref="y",
-            x=0,
-            y=0,
-            sizex=largura,
-            sizey=altura,
-            sizing="stretch",
-            opacity=0.88,
-            layer="below",
-        )
-    )
-
-    # Halo branco de contraste por baixo do traçado para destacar na arte colorida
-    fig.add_trace(
-        go.Scatter(
-            x=[n["x"] for n in nos_px],
-            y=[n["y"] for n in nos_px],
-            mode="lines",
-            line=dict(width=12, color="rgba(255, 255, 255, 0.95)"),
-            showlegend=False,
-            hoverinfo="skip",
-        )
-    )
-
-    # Traçado principal colorido por linha
-    segmentos = []
-    seg_atual = [nos_px[0]]
-    for no in nos_px[1:]:
-        if no["evento"] == "Baldeação_Entrada":
-            segmentos.append(seg_atual)
-            seg_atual = [no]
-        else:
-            seg_atual.append(no)
-    segmentos.append(seg_atual)
-
-    linhas_legenda = set()
-    for seg in segmentos:
-        linha_nome = seg[0]["linha"]
-        cor = CORES_LINHAS.get(linha_nome, "#111111")
-        mostrar_leg = linha_nome not in linhas_legenda
-        linhas_legenda.add(linha_nome)
-
-        fig.add_trace(
-            go.Scatter(
-                x=[n["x"] for n in seg],
-                y=[n["y"] for n in seg],
-                mode="lines",
-                line=dict(width=6, color=cor),
-                name=linha_nome,
-                legendgroup=linha_nome,
-                showlegend=mostrar_leg,
-                hoverinfo="skip",
-            )
-        )
-
-    # Marcadores das estações
-    for no in nos_px:
-        if no["evento"] == "Baldeação_Entrada":
-            continue
-        cor = CORES_LINHAS.get(no["linha"], "#111111")
-        eh_destaque = no["evento"] in ("Origem", "Baldeação", "Destino")
-
-        fig.add_trace(
-            go.Scatter(
-                x=[no["x"]],
-                y=[no["y"]],
-                mode="markers",
-                marker=dict(
-                    size=16 if eh_destaque else 8,
-                    color="#FFFFFF" if eh_destaque else cor,
-                    line=dict(color=cor, width=4 if eh_destaque else 2),
-                ),
-                showlegend=False,
-                hovertemplate=(
-                    f"<b>{no['estacao']}</b> ({no['evento']})<br>"
-                    f"Linha: {no['linha']}<br>"
-                    f"Tempo acumulado: {no['tempo_acum']:.1f} min<br>"
-                    f"{no['detalhe']}<extra></extra>"
-                ),
-            )
-        )
-
-    # Enquadra o zoom automaticamente na região do trajeto (com margem de folga)
-    xs = [n["x"] for n in nos_px]
-    ys = [n["y"] for n in nos_px]
-    margem_x = max(180, (max(xs) - min(xs)) * 0.25)
-    margem_y = max(180, (max(ys) - min(ys)) * 0.25)
-
-    fig.update_xaxes(
-        range=[max(0, min(xs) - margem_x), min(largura, max(xs) + margem_x)],
-        showgrid=False,
-        zeroline=False,
-        visible=False,
-    )
-    # No eixo Y de imagens, 0 fica no topo e 'altura' na base (eixo invertido)
-    fig.update_yaxes(
-        range=[min(altura, max(ys) + margem_y), max(0, min(ys) - margem_y)],
-        showgrid=False,
-        zeroline=False,
-        visible=False,
-        scaleanchor="x",
-        scaleratio=1,
-    )
-
-    fig.update_layout(
-        height=560,
-        margin=dict(l=0, r=0, t=35, b=0),
-        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0),
-    )
-    return fig
 
 
 @st.cache_data
@@ -288,7 +104,16 @@ def carregar_rede(caminho_excel: str):
         for _, r in df_coords.dropna(subset=["Latitude", "Longitude"]).iterrows():
             coords_dict[r["Estacao"]] = (float(r["Latitude"]), float(r["Longitude"]))
 
-    return df_trechos, df_integ, df_espera, coords_dict
+    pixels_dict = {}
+    if "Coordenadas_Mapa_SP" in xls.sheet_names:
+        df_px = pd.read_excel(xls, sheet_name="Coordenadas_Mapa_SP")
+        df_px["Estacao"] = (
+            df_px["Estacao"].astype(str).str.strip().replace(mapa_nomes)
+        )
+        for _, r in df_px.dropna(subset=["Pixel_X", "Pixel_Y"]).iterrows():
+            pixels_dict[r["Estacao"]] = (float(r["Pixel_X"]), float(r["Pixel_Y"]))
+
+    return df_trechos, df_integ, df_espera, coords_dict, pixels_dict
 
 
 def construir_grafo(
@@ -357,10 +182,70 @@ def construir_grafo(
     return grafo, sorted(estacoes_set), espera_linha
 
 
-def desenhar_diagrama_rota(rota: dict, estacao_origem: str, estacao_destino: str):
-    """Desenha um mapa esquemático linear colorido da rota selecionada."""
-    passos = rota["passos"]
+def extrair_nos_rota(rota: dict, lookup_dict: dict):
+    """Extrai a lista ordenada de pontos da rota com valores mapeados de lookup_dict."""
+    nos = []
+    tempo_acum = 0.0
 
+    for p in rota["passos"]:
+        tempo_acum += p["tempo_min"]
+        if p["etapa"] == "Embarque inicial":
+            est = p["estacao"]
+            if est in lookup_dict:
+                v1, v2 = lookup_dict[est]
+                nos.append(
+                    {
+                        "estacao": est,
+                        "linha": p["linha"],
+                        "evento": "Origem",
+                        "tempo_acum": tempo_acum,
+                        "detalhe": p["detalhe"],
+                        "v1": v1,
+                        "v2": v2,
+                    }
+                )
+        elif p["etapa"] == "Viagem":
+            _, dest_trecho = p["estacao"].split(" → ")
+            if dest_trecho in lookup_dict:
+                v1, v2 = lookup_dict[dest_trecho]
+                nos.append(
+                    {
+                        "estacao": dest_trecho,
+                        "linha": p["linha"],
+                        "evento": "Parada",
+                        "tempo_acum": tempo_acum,
+                        "detalhe": p["detalhe"],
+                        "v1": v1,
+                        "v2": v2,
+                    }
+                )
+        elif p["etapa"] == "Baldeação":
+            if nos:
+                nos[-1]["evento"] = "Baldeação"
+                nos[-1]["detalhe"] = f"Baldeação → {p['linha']}: {p['detalhe']}"
+            est_bald = p["estacao"].split(" (")[0].strip()
+            if est_bald in lookup_dict:
+                v1, v2 = lookup_dict[est_bald]
+                nos.append(
+                    {
+                        "estacao": est_bald,
+                        "linha": p["linha"],
+                        "evento": "Baldeação_Entrada",
+                        "tempo_acum": tempo_acum,
+                        "detalhe": p["detalhe"],
+                        "v1": v1,
+                        "v2": v2,
+                    }
+                )
+
+    if nos:
+        nos[-1]["evento"] = "Destino"
+    return nos
+
+
+def desenhar_diagrama_rota(rota: dict):
+    """1. Diagrama esquemático linear colorido da rota selecionada."""
+    passos = rota["passos"]
     nos_plot = []
     tempo_acum = 0.0
 
@@ -473,8 +358,9 @@ def desenhar_diagrama_rota(rota: dict, estacao_origem: str, estacao_destino: str
         )
 
     fig.update_layout(
+        title="1. Diagrama Linear de Segmentos",
         height=230,
-        margin=dict(l=30, r=30, t=40, b=20),
+        margin=dict(l=30, r=30, t=45, b=20),
         xaxis=dict(
             showgrid=False,
             zeroline=False,
@@ -487,76 +373,163 @@ def desenhar_diagrama_rota(rota: dict, estacao_origem: str, estacao_destino: str
             showticklabels=False,
             range=[-0.6, 0.9],
         ),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
         plot_bgcolor="rgba(0,0,0,0)",
         paper_bgcolor="rgba(0,0,0,0)",
     )
     return fig
 
 
+def desenhar_sobre_mapa_oficial(rota: dict, pixels_dict: dict):
+    """2. Traçado sobre a arte oficial do Mapa do Transporte Metropolitano (fora de escala)."""
+    if not pixels_dict:
+        return None
+
+    try:
+        img, (largura, altura) = carregar_imagem_mapa(URL_MAPA_OFICIAL)
+    except Exception:
+        return None
+
+    escala_x = largura / BASE_W
+    escala_y = altura / BASE_H
+
+    nos_px = extrair_nos_rota(rota, pixels_dict)
+    if len(nos_px) < 2:
+        return None
+
+    for n in nos_px:
+        n["x"] = n["v1"] * escala_x
+        n["y"] = n["v2"] * escala_y
+
+    fig = go.Figure()
+
+    fig.add_layout_image(
+        dict(
+            source=img,
+            xref="x",
+            yref="y",
+            x=0,
+            y=0,
+            sizex=largura,
+            sizey=altura,
+            sizing="stretch",
+            opacity=0.88,
+            layer="below",
+        )
+    )
+
+    # Halo branco de contraste por baixo da linha
+    fig.add_trace(
+        go.Scatter(
+            x=[n["x"] for n in nos_px],
+            y=[n["y"] for n in nos_px],
+            mode="lines",
+            line=dict(width=11, color="rgba(255, 255, 255, 0.95)"),
+            showlegend=False,
+            hoverinfo="skip",
+        )
+    )
+
+    segmentos = []
+    seg_atual = [nos_px[0]]
+    for no in nos_px[1:]:
+        if no["evento"] == "Baldeação_Entrada":
+            segmentos.append(seg_atual)
+            seg_atual = [no]
+        else:
+            seg_atual.append(no)
+    segmentos.append(seg_atual)
+
+    linhas_legenda = set()
+    for seg in segmentos:
+        linha_nome = seg[0]["linha"]
+        cor = CORES_LINHAS.get(linha_nome, "#111111")
+        mostrar_leg = linha_nome not in linhas_legenda
+        linhas_legenda.add(linha_nome)
+
+        fig.add_trace(
+            go.Scatter(
+                x=[n["x"] for n in seg],
+                y=[n["y"] for n in seg],
+                mode="lines",
+                line=dict(width=5.5, color=cor),
+                name=linha_nome,
+                legendgroup=linha_nome,
+                showlegend=mostrar_leg,
+                hoverinfo="skip",
+            )
+        )
+
+    for no in nos_px:
+        if no["evento"] == "Baldeação_Entrada":
+            continue
+        cor = CORES_LINHAS.get(no["linha"], "#111111")
+        eh_destaque = no["evento"] in ("Origem", "Baldeação", "Destino")
+
+        fig.add_trace(
+            go.Scatter(
+                x=[no["x"]],
+                y=[no["y"]],
+                mode="markers",
+                marker=dict(
+                    size=14 if eh_destaque else 7,
+                    color="#FFFFFF" if eh_destaque else cor,
+                    line=dict(color=cor, width=3.5 if eh_destaque else 1.5),
+                ),
+                showlegend=False,
+                hovertemplate=(
+                    f"<b>{no['estacao']}</b> ({no['evento']})<br>"
+                    f"Linha: {no['linha']}<br>"
+                    f"Tempo acumulado: {no['tempo_acum']:.1f} min<br>"
+                    f"{no['detalhe']}<extra></extra>"
+                ),
+            )
+        )
+
+    # Enquadra automaticamente na região do trajeto dentro da área da malha (y <= 600 na escala base)
+    xs = [n["x"] for n in nos_px]
+    ys = [n["y"] for n in nos_px]
+    margem_x = max(70 * escala_x, (max(xs) - min(xs)) * 0.25)
+    margem_y = max(65 * escala_y, (max(ys) - min(ys)) * 0.25)
+
+    y_max_mapa = min(altura, 600 * escala_y)
+
+    fig.update_xaxes(
+        range=[max(0, min(xs) - margem_x), min(largura, max(xs) + margem_x)],
+        showgrid=False,
+        zeroline=False,
+        visible=False,
+    )
+    fig.update_yaxes(
+        range=[min(y_max_mapa, max(ys) + margem_y), max(0, min(ys) - margem_y)],
+        showgrid=False,
+        zeroline=False,
+        visible=False,
+        scaleanchor="x",
+        scaleratio=1,
+    )
+
+    fig.update_layout(
+        title="2. Traçado no Mapa Metropolitano Oficial (Fora de Escala)",
+        height=540,
+        margin=dict(l=0, r=0, t=45, b=0),
+        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="right", x=1),
+    )
+    return fig
+
+
 def desenhar_mapa_geografico(rota: dict, coords_dict: dict):
-    """Desenha o traçado real da rota sobre o mapa da Região Metropolitana de SP."""
+    """3. Traçado geográfico real da rota sobre o mapa da Região Metropolitana de SP."""
     if not coords_dict:
         return None
 
-    nos_geo = []
-    tempo_acum = 0.0
-
-    for p in rota["passos"]:
-        tempo_acum += p["tempo_min"]
-        if p["etapa"] == "Embarque inicial":
-            est = p["estacao"]
-            if est in coords_dict:
-                lat, lon = coords_dict[est]
-                nos_geo.append(
-                    {
-                        "estacao": est,
-                        "linha": p["linha"],
-                        "evento": "Origem",
-                        "tempo_acum": tempo_acum,
-                        "detalhe": p["detalhe"],
-                        "lat": lat,
-                        "lon": lon,
-                    }
-                )
-        elif p["etapa"] == "Viagem":
-            _, dest_trecho = p["estacao"].split(" → ")
-            if dest_trecho in coords_dict:
-                lat, lon = coords_dict[dest_trecho]
-                nos_geo.append(
-                    {
-                        "estacao": dest_trecho,
-                        "linha": p["linha"],
-                        "evento": "Parada",
-                        "tempo_acum": tempo_acum,
-                        "detalhe": p["detalhe"],
-                        "lat": lat,
-                        "lon": lon,
-                    }
-                )
-        elif p["etapa"] == "Baldeação":
-            if nos_geo:
-                nos_geo[-1]["evento"] = "Baldeação"
-                nos_geo[-1]["detalhe"] = f"Baldeação → {p['linha']}: {p['detalhe']}"
-            est_bald = p["estacao"].split(" (")[0].strip()
-            if est_bald in coords_dict:
-                lat, lon = coords_dict[est_bald]
-                nos_geo.append(
-                    {
-                        "estacao": est_bald,
-                        "linha": p["linha"],
-                        "evento": "Baldeação_Entrada",
-                        "tempo_acum": tempo_acum,
-                        "detalhe": p["detalhe"],
-                        "lat": lat,
-                        "lon": lon,
-                    }
-                )
-
+    nos_geo = extrair_nos_rota(rota, coords_dict)
     if len(nos_geo) < 2:
         return None
 
-    nos_geo[-1]["evento"] = "Destino"
+    for n in nos_geo:
+        n["lat"] = n["v1"]
+        n["lon"] = n["v2"]
 
     segmentos = []
     seg_atual = [nos_geo[0]]
@@ -621,19 +594,20 @@ def desenhar_mapa_geografico(rota: dict, coords_dict: dict):
     lon_centro = sum(n["lon"] for n in nos_geo) / len(nos_geo)
 
     fig.update_layout(
+        title="3. Traçado Geográfico Real (Escala GPS)",
         map=dict(
             style="open-street-map",
             center=dict(lat=lat_centro, lon=lon_centro),
             zoom=11,
         ),
-        height=460,
-        margin=dict(l=0, r=0, t=35, b=0),
+        height=480,
+        margin=dict(l=0, r=0, t=45, b=0),
         legend=dict(
             orientation="h",
             yanchor="bottom",
             y=1.01,
-            xanchor="left",
-            x=0,
+            xanchor="right",
+            x=1,
         ),
     )
     return fig
@@ -807,6 +781,39 @@ def resumir_passos_por_trecho(passos: list):
     return pd.DataFrame(blocos)
 
 
+def renderizar_visualizacoes_rota(rota_sel: dict, coords_dict: dict, pixels_dict: dict, sufixo_key: str):
+    """Renderiza empilhados: (1) Diagrama Linear, (2) Mapa Oficial SP e (3) Mapa Geográfico."""
+    st.plotly_chart(
+        desenhar_diagrama_rota(rota_sel),
+        use_container_width=True,
+        key=f"diagrama_{sufixo_key}",
+    )
+
+    fig_oficial = desenhar_sobre_mapa_oficial(rota_sel, pixels_dict)
+    if fig_oficial is not None:
+        st.plotly_chart(
+            fig_oficial,
+            use_container_width=True,
+            key=f"mapa_oficial_{sufixo_key}",
+        )
+    else:
+        st.info(
+            "Aba 'Coordenadas_Mapa_SP' ausente ou imagem oficial indisponível no momento."
+        )
+
+    fig_mapa = desenhar_mapa_geografico(rota_sel, coords_dict)
+    if fig_mapa is not None:
+        st.plotly_chart(
+            fig_mapa,
+            use_container_width=True,
+            key=f"mapa_geo_{sufixo_key}",
+        )
+    else:
+        st.info(
+            "Aba 'Coordenadas' não encontrada ou sem pontos suficientes para traçar o mapa geográfico."
+        )
+
+
 # --- INTERFACE STREAMLIT ---
 st.title("🚇 Roteirizador sobre Trilhos — Região Metropolitana de SP")
 st.markdown(
@@ -814,7 +821,7 @@ st.markdown(
     "ou **menor quantidade de estações percorridas**."
 )
 
-df_trechos, df_integ, df_espera, coords_dict = carregar_rede(ARQUIVO_EXCEL)
+df_trechos, df_integ, df_espera, coords_dict, pixels_dict = carregar_rede(ARQUIVO_EXCEL)
 
 # Barra lateral
 with st.sidebar:
@@ -998,33 +1005,25 @@ with aba_tempo:
                 )
 
         st.divider()
-        st.markdown("### 🗺️ Traçado da Rota Selecionada")
+        st.markdown("### 🗺️ Traçados da Rota Selecionada")
         opcoes_nomes = [
             f"Opção {i + 1} ({r['tempo_total']:.1f} min — {' → '.join(nome_curto_linha(l) for l in r['linhas'])})"
             for i, r in enumerate(rotas_tempo)
         ]
         escolha_tracado = st.selectbox(
-            "Selecione a opção para visualizar o diagrama e o mapa:",
+            "Selecione a opção para visualizar nos mapas:",
             options=range(len(rotas_tempo)),
             format_func=lambda idx: opcoes_nomes[idx],
             key="select_tracado_tempo",
         )
 
-        rota_selecionada = rotas_tempo[escolha_tracado]
-
-        st.plotly_chart(
-            desenhar_diagrama_rota(rota_selecionada, estacao_origem, estacao_destino),
-            use_container_width=True,
-            key="diagrama_tempo",
+        renderizar_visualizacoes_rota(
+            rotas_tempo[escolha_tracado],
+            coords_dict,
+            pixels_dict,
+            sufixo_key="tempo",
         )
 
-        fig_mapa = desenhar_mapa_geografico(rota_selecionada, coords_dict)
-        if fig_mapa is not None:
-            st.plotly_chart(
-                fig_mapa,
-                use_container_width=True,
-                key="mapa_tempo",
-            )
 # ==============================================================================
 # ABA 2: MENOR QUANTIDADE DE ESTAÇÕES (SALTOS / NÓS NO GRAFO)
 # ==============================================================================
@@ -1095,30 +1094,21 @@ with aba_estacoes:
                 )
 
         st.divider()
-        st.markdown("### 🗺️ Traçado da Rota Selecionada")
+        st.markdown("### 🗺️ Traçados da Rota Selecionada")
         opcoes_nomes_est = [
             f"Opção {i + 1} ({r['qtd_estacoes']} estações — {' → '.join(nome_curto_linha(l) for l in r['linhas'])})"
             for i, r in enumerate(rotas_estacoes)
         ]
         escolha_tracado_est = st.selectbox(
-            "Selecione a opção para visualizar o diagrama e o mapa:",
+            "Selecione a opção para visualizar nos mapas:",
             options=range(len(rotas_estacoes)),
             format_func=lambda idx: opcoes_nomes_est[idx],
             key="select_tracado_estacoes",
         )
 
-        rota_sel_est = rotas_estacoes[escolha_tracado_est]
-
-        st.plotly_chart(
-            desenhar_diagrama_rota(rota_sel_est, estacao_origem, estacao_destino),
-            use_container_width=True,
-            key="diagrama_estacoes",
+        renderizar_visualizacoes_rota(
+            rotas_estacoes[escolha_tracado_est],
+            coords_dict,
+            pixels_dict,
+            sufixo_key="estacoes",
         )
-
-        fig_mapa_est = desenhar_mapa_geografico(rota_sel_est, coords_dict)
-        if fig_mapa_est is not None:
-            st.plotly_chart(
-                fig_mapa_est,
-                use_container_width=True,
-                key="mapa_estacoes",
-            )
